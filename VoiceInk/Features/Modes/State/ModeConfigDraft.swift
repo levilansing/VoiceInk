@@ -13,6 +13,7 @@ struct ModeConfigDraft {
     var selectedTranscriptionModelName: String?
     var isRealtimeTranscriptionEnabled: Bool
     var selectedLanguage: String?
+    var zoomTextPolishingEnabled: Bool
     var isTextFormattingEnabled: Bool
     var useClipboardContext: Bool
     var useSelectedTextContext: Bool
@@ -20,7 +21,7 @@ struct ModeConfigDraft {
     var selectedAIProvider: String?
     var selectedAIModel: String?
     var outputMode: ModeOutputMode
-    var autoSendKey: AutoSendKey
+    var autoSendKey: FinishAndSendKey
     var customCommand: String
     var isDefault: Bool
     var isTranscriptionFormattingExpanded: Bool
@@ -44,6 +45,7 @@ struct ModeConfigDraft {
             selectedTranscriptionModelName = inheritedConfig?.selectedTranscriptionModelName
             isRealtimeTranscriptionEnabled = true
             selectedLanguage = inheritedConfig?.selectedLanguage
+            zoomTextPolishingEnabled = false
             isTextFormattingEnabled = true
             useClipboardContext = false
             useSelectedTextContext = false
@@ -71,6 +73,7 @@ struct ModeConfigDraft {
             selectedTranscriptionModelName = latestConfig.selectedTranscriptionModelName
             isRealtimeTranscriptionEnabled = latestConfig.isRealtimeTranscriptionEnabled
             selectedLanguage = latestConfig.selectedLanguage
+            zoomTextPolishingEnabled = latestConfig.zoomTextPolishingEnabled
             isTextFormattingEnabled = latestConfig.isTextFormattingEnabled
             useClipboardContext = latestConfig.useClipboardContext
             useSelectedTextContext = latestConfig.useSelectedTextContext
@@ -112,7 +115,7 @@ struct ModeConfigDraft {
         let availableModels = snapshot.availableModels(for: provider)
         if let selectedAIModel,
             !selectedAIModel.isEmpty,
-            (availableModels.isEmpty || availableModels.contains(selectedAIModel))
+            (provider.supportsCustomModelID || availableModels.isEmpty || availableModels.contains(selectedAIModel))
         {
             return
         }
@@ -127,7 +130,7 @@ struct ModeConfigDraft {
             return
         }
 
-        selectedTranscriptionModelName = snapshot.usableTranscriptionModels.first?.name
+        selectedTranscriptionModelName = snapshot.usableTranscriptionModels.first?.selectionKey
     }
 
     mutating func ensurePromptSelection(firstPromptId: UUID?) {
@@ -153,7 +156,7 @@ struct ModeConfigDraft {
             outputMode = .paste
         }
 
-        if !outputMode.usesPasteOptions {
+        if outputMode != .paste {
             autoSendKey = .none
         }
 
@@ -163,7 +166,7 @@ struct ModeConfigDraft {
     }
 
     func makeConfig(mode: ConfigurationMode) -> ModeConfig {
-        let savedAutoSendKey: AutoSendKey = outputMode.usesPasteOptions ? autoSendKey : .none
+        let savedAutoSendKey: FinishAndSendKey = outputMode == .paste ? autoSendKey : .none
         let savedIsDefault = outputMode == .respond ? false : isDefault
         let savedCustomCommand = makeCustomCommand()
 
@@ -182,6 +185,7 @@ struct ModeConfigDraft {
                 selectedTranscriptionModelName: selectedTranscriptionModelName,
                 isRealtimeTranscriptionEnabled: isRealtimeTranscriptionEnabled,
                 selectedLanguage: selectedLanguage,
+                zoomTextPolishingEnabled: zoomTextPolishingEnabled,
                 useClipboardContext: useClipboardContext,
                 useSelectedTextContext: useSelectedTextContext,
                 useScreenCapture: useScreenCapture,
@@ -207,6 +211,7 @@ struct ModeConfigDraft {
             updatedConfig.selectedTranscriptionModelName = selectedTranscriptionModelName
             updatedConfig.isRealtimeTranscriptionEnabled = isRealtimeTranscriptionEnabled
             updatedConfig.selectedLanguage = selectedLanguage
+            updatedConfig.zoomTextPolishingEnabled = zoomTextPolishingEnabled
             updatedConfig.isTextFormattingEnabled = isTextFormattingEnabled
             updatedConfig.useClipboardContext = useClipboardContext
             updatedConfig.useSelectedTextContext = useSelectedTextContext

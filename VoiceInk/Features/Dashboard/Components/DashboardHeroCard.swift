@@ -150,7 +150,9 @@ private struct DashboardMomentumActionLabel: View {
             return Color.white
         }
 
-        return isLocked ? DashboardMomentumBackground.subtext : AppTheme.Text.primary
+        return isLocked
+            ? DashboardMomentumBackground.subtext
+            : DashboardMomentumBackground.headline
     }
 
     private var backgroundColor: Color {

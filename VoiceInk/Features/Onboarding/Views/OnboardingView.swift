@@ -71,6 +71,9 @@ struct OnboardingView: View {
                                 modelManager: fluidAudioModelManager
                             )
                         },
+                        onCancelDownload: {
+                            fluidAudioModelManager.cancelDownload($0)
+                        },
                         onVerificationChanged: coordinator.flow.refreshTranscriptionSetupVerification,
                         onBack: coordinator.flow.goToMicrophoneStep,
                         onContinue: {
@@ -216,6 +219,22 @@ struct OnboardingView: View {
 
         }
         .frame(minWidth: 820, minHeight: 680)
+        .overlay(alignment: .topTrailing) {
+            Button("Skip") {
+                coordinator.flow.skipOnboarding {
+                    hasCompletedOnboardingV2 = true
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(AppTheme.Action.secondaryForeground)
+            .padding(8)
+            .contentShape(Rectangle())
+            .help("Skip the remaining onboarding steps")
+            .accessibilityLabel("Skip onboarding")
+            .padding(.trailing, 28)
+            .padding(.top, 20)
+        }
         .animation(.easeInOut(duration: 0.22), value: coordinator.stage)
         .onAppear {
             coordinator.flow.ensureDefaultOnboardingTranscriptionProvider()

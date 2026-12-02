@@ -91,5 +91,6 @@ final class Transcription {
         if let modelName {
             transcriptionModelName = modelName
         }
+        // Keep transcription and enhancement metadata when preserving canceled transcript text.
     }
 }

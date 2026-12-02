@@ -62,11 +62,11 @@ struct ModeConfigFormView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-
+        QuickPanelScaffold {
             formContent
-
+        } header: {
+            header
+        } footer: {
             footer
         }
         .onAppear {
@@ -116,20 +116,17 @@ struct ModeConfigFormView: View {
 
             Spacer()
 
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .padding(6)
-                    .background(AppTheme.Surface.card)
-                    .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Close")
+            AppIconButton(
+                systemName: "xmark",
+                help: "Close",
+                size: 28,
+                iconSize: 14,
+                cornerRadius: AppTheme.Radius.control,
+                action: onDismiss
+            )
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .overlay(Divider().opacity(0.5), alignment: .bottom)
+        .frame(height: QuickPanelMetrics.headerHeight)
     }
 
     private var formContent: some View {
@@ -148,6 +145,8 @@ struct ModeConfigFormView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .contentMargins(.top, 68, for: .scrollContent)
+        .contentMargins(.bottom, 58, for: .scrollContent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .confirmationDialog(
             "Delete Mode?",
@@ -166,7 +165,7 @@ struct ModeConfigFormView: View {
             Text(
                 String(
                     format: String(localized: "Are you sure you want to delete '%@'? This action cannot be undone."),
-                    draft.name))
+                    modeManager.getConfiguration(with: draft.id)?.name ?? draft.name))
         }
         .alert(
             "Default Mode Can’t Be Deleted",
@@ -196,20 +195,33 @@ struct ModeConfigFormView: View {
                 )
                 .foregroundColor(.secondary)
             } else {
-                let modelBinding = Binding<String?>(
-                    get: { draft.selectedTranscriptionModelName },
-                    set: { draft.selectedTranscriptionModelName = $0 }
-                )
+                let availableModels = warmupSnapshot.usableTranscriptionModels
+                let openRouterModels = availableModels.filter { $0.provider == .openRouter }
 
-                Picker("Model", selection: modelBinding) {
-                    if draft.selectedTranscriptionModelName == nil {
-                        Label("Unavailable", systemImage: "waveform")
-                            .tag(nil as String?)
-                    }
+                LabeledContent("Model") {
+                    Menu {
+                        ForEach(availableModels.filter { $0.provider != .openRouter }, id: \.selectionKey) { model in
+                            transcriptionModelMenuItem(model)
+                        }
 
-                    ForEach(warmupSnapshot.usableTranscriptionModels, id: \.name) { model in
-                        Text(model.displayName).tag(model.name as String?)
+                        if !openRouterModels.isEmpty {
+                            Menu("OpenRouter") {
+                                ForEach(openRouterModels, id: \.selectionKey) { model in
+                                    transcriptionModelMenuItem(model)
+                                }
+                            }
+                        }
+                    } label: {
+                        // Resolves removed models to their replacement.
+                        Text(
+                            selectedTranscriptionModel
+                                .flatMap { model in availableModels.first { $0.selectionKey == model.selectionKey } }
+                                .map(\.displayName)
+                                ?? String(localized: "Unavailable")
+                        )
+                            .lineLimit(1)
                     }
+                    .menuStyle(.borderlessButton)
                 }
                 .onChange(of: draft.selectedTranscriptionModelName) { _, newModelName in
                     if let modelName = newModelName,
@@ -225,6 +237,8 @@ struct ModeConfigFormView: View {
 
             languagePicker
 
+            zoomTextPolishingRow
+
             ExpandableSettingsRow(
                 title: "Transcription Formatting",
                 isExpanded: $draft.isTranscriptionFormattingExpanded
@@ -235,6 +249,46 @@ struct ModeConfigFormView: View {
                         InfoTip("Apply intelligent text formatting to break large block of text into paragraphs.")
                     }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func transcriptionModelMenuItem(_ model: any TranscriptionModel) -> some View {
+        Button {
+            draft.selectedTranscriptionModelName = model.selectionKey
+        } label: {
+            if selectedTranscriptionModel?.selectionKey == model.selectionKey {
+                Label(model.displayName, systemImage: "checkmark")
+            } else {
+                Text(model.displayName)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var zoomTextPolishingRow: some View {
+        if let model = selectedTranscriptionModel,
+            ["zoom-scribe-en", "zoom-scribe-en-pro"].contains(model.name)
+        {
+            let isEnglish = effectiveLanguage(for: model) == "en"
+            let polishingBinding = Binding<Bool>(
+                get: { draft.zoomTextPolishingEnabled && isEnglish },
+                set: { draft.zoomTextPolishingEnabled = $0 }
+            )
+
+            Toggle("Zoom Polishing", isOn: polishingBinding)
+                .toggleStyle(.switch)
+                .disabled(!isEnglish)
+
+            Text("Zoom's built-in polishing for Zoom Scribe transcripts, provided by Zoom AI Services. Add-on feature: Zoom may charge extra. See zoom.ai for details. English only.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if !isEnglish {
+                Text("Requires English. Set Language to English to use Zoom Polishing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -261,7 +315,7 @@ struct ModeConfigFormView: View {
     private var languagePicker: some View {
         if let selectedModel = effectiveModelName,
             let modelInfo = warmupSnapshot.transcriptionModel(named: selectedModel),
-            modelInfo.isMultilingualModel
+            modelInfo.supportedLanguages.count > 1
         {
             let languageBinding = Binding<String?>(
                 get: { effectiveLanguage(for: modelInfo) },
@@ -302,14 +356,11 @@ struct ModeConfigFormView: View {
                 draft.selectedLanguage = effectiveLanguage(for: modelInfo)
             }
         } else if let selectedModel = effectiveModelName,
-            let modelInfo = warmupSnapshot.transcriptionModel(named: selectedModel),
-            !modelInfo.isMultilingualModel
+            let modelInfo = warmupSnapshot.transcriptionModel(named: selectedModel)
         {
             EmptyView()
                 .onAppear {
-                    if draft.selectedLanguage == nil {
-                        draft.selectedLanguage = "en"
-                    }
+                    draft.selectedLanguage = effectiveLanguage(for: modelInfo)
                 }
         }
     }
@@ -378,7 +429,7 @@ struct ModeConfigFormView: View {
                                 }
                                 aiService.refreshOllamaAvailabilityInBackground()
                             default:
-                                draft.selectedAIModel = provider.defaultModel
+                                draft.selectedAIModel = warmupSnapshot.selectedModel(for: provider)
                             }
 
                             if provider != .voiceInkRefine,
@@ -441,9 +492,19 @@ struct ModeConfigFormView: View {
                     }
                 )
 
-                Picker("AI Model", selection: modelBinding) {
-                    ForEach(models, id: \.self) { model in
-                        Text(model).tag(model)
+                if provider.supportsCustomModelID {
+                    EnhancementModelPicker(
+                        title: "AI Model",
+                        provider: provider,
+                        models: models,
+                        savedCustomModelID: aiService.customModelID(for: provider),
+                        draftModel: modelBinding
+                    )
+                } else {
+                    Picker("AI Model", selection: modelBinding) {
+                        ForEach(models, id: \.self) { model in
+                            Text(model).tag(model)
+                        }
                     }
                 }
 
@@ -462,7 +523,8 @@ struct ModeConfigFormView: View {
 
         if let selectedModel = draft.selectedAIModel,
             !selectedModel.isEmpty,
-            !models.contains(selectedModel)
+            !models.contains(selectedModel),
+            !provider.supportsCustomModelID
         {
             models.insert(selectedModel, at: 0)
         }
@@ -542,7 +604,7 @@ struct ModeConfigFormView: View {
             Toggle(isOn: $draft.useScreenCapture) {
                 HStack(spacing: 4) {
                     Text("Screen")
-                    InfoTip("Use captured on-screen text as context for this mode.")
+                    InfoTip("Use text recognized from the active window as context for this mode.")
                 }
             }
         }
@@ -594,9 +656,9 @@ struct ModeConfigFormView: View {
                 }
             }
 
-            if draft.outputMode.usesPasteOptions {
+            if draft.outputMode == .paste {
                 Picker(selection: $draft.autoSendKey) {
-                    ForEach(AutoSendKey.allCases, id: \.self) { key in
+                    ForEach(FinishAndSendKey.allCases, id: \.self) { key in
                         Text(key.displayName).tag(key)
                     }
                 } label: {
@@ -654,39 +716,30 @@ struct ModeConfigFormView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 0) {
-            HStack {
-                if case .edit = mode {
-                    Button("Delete", role: .destructive) {
-                        if isDeletingDefaultMode {
-                            isShowingDefaultModeDeleteAlert = true
-                        } else {
-                            isShowingDeleteConfirmation = true
-                        }
+        HStack {
+            if case .edit = mode {
+                AppActionButton("Delete", kind: .destructive) {
+                    if isDeletingDefaultMode {
+                        isShowingDefaultModeDeleteAlert = true
+                    } else {
+                        isShowingDeleteConfirmation = true
                     }
-                    .buttonStyle(.bordered)
-                } else {
-                    Button("Cancel") { onDismiss() }
-                        .keyboardShortcut(.escape, modifiers: [])
-                        .buttonStyle(.plain)
-                        .foregroundColor(.secondary)
                 }
-
-                Spacer()
-
-                Button {
-                    onSave()
-                } label: {
-                    Text("Save Changes")
-                        .frame(minWidth: 100)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!draft.canSave)
-                .keyboardShortcut(.return, modifiers: .command)
+            } else {
+                AppActionButton("Cancel") { onDismiss() }
+                    .keyboardShortcut(.escape, modifiers: [])
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+
+            Spacer()
+
+            AppActionButton("Save Changes", kind: .primary, minWidth: 100) {
+                onSave()
+            }
+            .disabled(!draft.canSave)
+            .keyboardShortcut(.return, modifiers: .command)
         }
+        .padding(.horizontal, 20)
+        .frame(height: QuickPanelMetrics.footerHeight)
     }
 
     private func availableLanguages(for model: any TranscriptionModel) -> [String: String] {

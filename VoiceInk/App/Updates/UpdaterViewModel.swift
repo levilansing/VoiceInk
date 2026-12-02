@@ -2,98 +2,81 @@ import Combine
 import Foundation
 import Sparkle
 import SwiftUI
+import os
 
 @MainActor
 final class UpdaterViewModel: NSObject, ObservableObject, SPUUpdaterDelegate {
-    struct AvailableUpdate: Equatable {
-        let versionIdentifier: String
-        let displayVersion: String
-    }
-
     private enum DefaultsKey {
-        // Keep the existing persisted key strings so current user preferences migrate automatically.
-        static let automaticUpdateChecks = "VoiceInkChecksForUpdatesOnLaunch"
-        static let interactedUpdateVersions = "VoiceInkInteractedUpdateVersions"
-        static let sparkleAutomaticChecks = "SUEnableAutomaticChecks"
+        static let legacyAutomaticChecks = "VoiceInkChecksForUpdatesOnLaunch"
+        static let legacyInteractedVersions = "VoiceInkInteractedUpdateVersions"
+        static let legacyAvailableUpdate = "VoiceInkAvailableUpdate"
     }
 
-    private let defaults: UserDefaults
-    private var isUserInitiatedUpdateCheck = false
+    private let defaults = UserDefaults.standard
+    private let logger = Logger(subsystem: "com.prakashjoshipax.voiceink", category: "updates")
+    private var subscriptions = Set<AnyCancellable>()
     private lazy var updaterController = SPUStandardUpdaterController(
         startingUpdater: false,
         updaterDelegate: self,
         userDriverDelegate: nil
     )
 
-    @Published var canCheckForUpdates = false
-    @Published private(set) var checksForUpdatesWhenDashboardAppears = false
-    @Published private(set) var availableUpdate: AvailableUpdate?
+    @Published private(set) var canCheckForUpdates = false
+    @Published private(set) var automaticallyChecksForUpdates = false
 
     override init() {
-        let defaults = UserDefaults.standard
-        self.defaults = defaults
-        checksForUpdatesWhenDashboardAppears = Self.initialAutomaticCheckPreference(in: defaults)
         super.init()
 
-        let updater = updaterController.updater
-
-        // VoiceInk owns automatic discovery through Sparkle's non-presenting probe.
-        // Keeping Sparkle's scheduler disabled prevents it from showing an update
-        // window independently of the Dashboard button.
-        updater.automaticallyChecksForUpdates = false
-        updaterController.startUpdater()
-
-        canCheckForUpdates = updater.canCheckForUpdates
-        updater.publisher(for: \.canCheckForUpdates)
-            .assign(to: &$canCheckForUpdates)
+        // Completely offline: keep Sparkle disabled and never start background update checks.
+        defaults.set(false, forKey: DefaultsKey.legacyAutomaticChecks)
+        defaults.set(false, forKey: "SUEnableAutomaticChecks")
+        defaults.removeObject(forKey: DefaultsKey.legacyInteractedVersions)
+        defaults.removeObject(forKey: DefaultsKey.legacyAvailableUpdate)
+        canCheckForUpdates = false
+        automaticallyChecksForUpdates = false
     }
 
-    func setChecksForUpdatesWhenDashboardAppears(_ value: Bool) {
-        checksForUpdatesWhenDashboardAppears = false
-        defaults.set(false, forKey: DefaultsKey.automaticUpdateChecks)
-        availableUpdate = nil
-    }
-
-    func checkForUpdatesIfDue() {
-        // Disabled: completely offline, no background update checks or network calls
-        return
+    func setAutomaticallyChecksForUpdates(_ value: Bool) {
+        automaticallyChecksForUpdates = false
+        defaults.set(false, forKey: "SUEnableAutomaticChecks")
     }
 
     func checkForUpdates() {
-        guard canCheckForUpdates else { return }
+        // Disabled: completely offline, no network calls
+    }
 
-        // Any explicit check is interaction with the currently advertised update.
-        // Persist it before presenting Sparkle so dismissing or closing the native
-        // window cannot make the Dashboard button reappear for the same build.
-        if let availableUpdate {
-            rememberInteraction(with: availableUpdate.versionIdentifier)
-            self.availableUpdate = nil
-        }
-
-        if !updaterController.updater.sessionInProgress {
-            isUserInitiatedUpdateCheck = true
-        }
-        updaterController.checkForUpdates(nil)
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        logger.notice("Update check blocked reason=offline-mode")
+        throw NSError(
+            domain: "com.prakashjoshipax.voiceink.updates",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Update checks are disabled in offline mode."]
+        )
     }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        let update = AvailableUpdate(
-            versionIdentifier: item.versionString,
-            displayVersion: item.displayVersionString
-        )
-
-        if isUserInitiatedUpdateCheck {
-            rememberInteraction(with: update.versionIdentifier)
-            availableUpdate = nil
-        } else if checksForUpdatesWhenDashboardAppears && !hasInteracted(with: update.versionIdentifier) {
-            availableUpdate = update
-        } else {
-            availableUpdate = nil
-        }
+        logger.notice("Update found build=\(item.versionString, privacy: .public) version=\(item.displayVersionString, privacy: .public)")
     }
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
-        availableUpdate = nil
+        logger.notice("Update check result=no-update")
+    }
+
+    func updater(
+        _ updater: SPUUpdater,
+        userDidMake choice: SPUUserUpdateChoice,
+        forUpdate updateItem: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        logger.notice("Update choice=\(choice.rawValue, privacy: .public) build=\(updateItem.versionString, privacy: .public)")
+    }
+
+    func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {
+        logger.notice("Update check scheduled delaySeconds=\(Int(delay), privacy: .public)")
+    }
+
+    func updaterWillNotScheduleUpdateCheck(_ updater: SPUUpdater) {
+        logger.notice("Update scheduler inactive automaticChecks=\(self.automaticallyChecksForUpdates, privacy: .public)")
     }
 
     func updater(
@@ -101,31 +84,12 @@ final class UpdaterViewModel: NSObject, ObservableObject, SPUUpdaterDelegate {
         didFinishUpdateCycleFor updateCheck: SPUUpdateCheck,
         error: Error?
     ) {
-        isUserInitiatedUpdateCheck = false
-    }
-
-    private func checkForUpdateInformationIfPossible() {
-        let updater = updaterController.updater
-        guard !updater.sessionInProgress else { return }
-        updater.checkForUpdateInformation()
-    }
-
-    private func hasInteracted(with versionIdentifier: String) -> Bool {
-        defaults.stringArray(forKey: DefaultsKey.interactedUpdateVersions)?
-            .contains(versionIdentifier) == true
-    }
-
-    private func rememberInteraction(with versionIdentifier: String) {
-        var versions = defaults.stringArray(forKey: DefaultsKey.interactedUpdateVersions) ?? []
-        guard !versions.contains(versionIdentifier) else { return }
-        versions.append(versionIdentifier)
-        defaults.set(versions, forKey: DefaultsKey.interactedUpdateVersions)
-    }
-
-    private static func initialAutomaticCheckPreference(in defaults: UserDefaults) -> Bool {
-        defaults.set(false, forKey: DefaultsKey.automaticUpdateChecks)
-        defaults.set(false, forKey: DefaultsKey.sparkleAutomaticChecks)
-        return false
+        if let error {
+            let error = error as NSError
+            logger.notice("Update cycle finished kind=\(updateCheck.rawValue, privacy: .public) errorDomain=\(error.domain, privacy: .public) errorCode=\(error.code, privacy: .public)")
+        } else {
+            logger.notice("Update cycle finished kind=\(updateCheck.rawValue, privacy: .public) result=completed")
+        }
     }
 }
 

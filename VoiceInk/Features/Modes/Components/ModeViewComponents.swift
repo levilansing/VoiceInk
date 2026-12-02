@@ -97,6 +97,37 @@ struct DefaultModeIndicator: View {
     }
 }
 
+private struct ModeShortcutIndicator: View {
+    let modeID: UUID
+    @State private var shortcut: Shortcut?
+
+    private var action: ShortcutAction {
+        .mode(modeID)
+    }
+
+    init(modeID: UUID) {
+        self.modeID = modeID
+        _shortcut = State(initialValue: ShortcutStore.shortcut(for: .mode(modeID)))
+    }
+
+    var body: some View {
+        Group {
+            if let shortcut {
+                ShortcutVisualization(shortcut: shortcut, isRecording: false, isCompact: true)
+                    .help("Mode shortcut: \(shortcut.displayString)")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Mode shortcut: \(shortcut.displayString)")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ShortcutStore.shortcutDidChange)) { notification in
+            guard let changedAction = notification.object as? ShortcutAction,
+                changedAction == action
+            else { return }
+            shortcut = ShortcutStore.shortcut(for: action)
+        }
+    }
+}
+
 struct ConfigurationRow: View {
     private struct TranscriptionModelMetadata {
         let label: String
@@ -110,6 +141,8 @@ struct ConfigurationRow: View {
     @EnvironmentObject var enhancementService: AIEnhancementService
     @EnvironmentObject var transcriptionModelManager: TranscriptionModelManager
     @State private var isHovering = false
+    @State private var isShowingDeleteConfirmation = false
+    @State private var deletionCandidate: ModeConfig?
 
     private let maxAppIconsToShow = 5
 
@@ -140,17 +173,29 @@ struct ConfigurationRow: View {
 
     private var selectedLanguage: String? {
         if let langCode = config.selectedLanguage {
-            if langCode == "auto" { return String(localized: "Auto") }
-            if langCode == "en" { return String(localized: "English") }
-
+            var code = langCode
+            var resolvedModel: (any TranscriptionModel)?
             if let modelName = config.selectedTranscriptionModelName,
-                let model = transcriptionModelManager.allAvailableModels.first(where: { $0.name == modelName }),
+                let model = TranscriptionModelRegistry.model(
+                    forSelectionKey: modelName,
+                    in: transcriptionModelManager.allAvailableModels
+                )
+            {
+                resolvedModel = model
+                code = TranscriptionLanguageSupport.validLanguageOrFallback(
+                    langCode, for: model, realtimeEnabled: config.isRealtimeTranscriptionEnabled)
+            }
+
+            if code == "auto" { return String(localized: "Auto") }
+            if code == "en" { return String(localized: "English") }
+
+            if let model = resolvedModel,
                 let langName = TranscriptionLanguageSupport.languages(
-                    for: model, realtimeEnabled: config.isRealtimeTranscriptionEnabled)[langCode]
+                    for: model, realtimeEnabled: config.isRealtimeTranscriptionEnabled)[code]
             {
                 return langName
             }
-            return langCode.uppercased()
+            return code.uppercased()
         }
         return "Default"
     }
@@ -174,6 +219,30 @@ struct ConfigurationRow: View {
 
     private var visibleAppConfigs: [AppConfig] {
         return Array(config.allAppConfigs.prefix(maxAppIconsToShow))
+    }
+
+    @ViewBuilder private var modeActions: some View {
+        Button {
+            onEditConfig(config)
+        } label: {
+            Text("Edit")
+        }
+
+        Button {
+            modeManager.duplicateConfiguration(with: config.id)
+        } label: {
+            Text("Duplicate")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            deletionCandidate = config
+            isShowingDeleteConfirmation = true
+        } label: {
+            Text("Delete")
+        }
+        .disabled(config.isDefault)
     }
 
     private var editModeButton: some View {
@@ -404,6 +473,8 @@ struct ConfigurationRow: View {
                     )
                 }
 
+                ModeShortcutIndicator(modeID: config.id)
+
                 Spacer()
 
                 if isHovering {
@@ -431,6 +502,33 @@ struct ConfigurationRow: View {
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.12)) {
                 isHovering = hovering
+            }
+        }
+        .contextMenu {
+            modeActions
+        }
+        .confirmationDialog(
+            "Delete Mode?",
+            isPresented: $isShowingDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let deletionCandidate {
+                    _ = modeManager.removeConfiguration(with: deletionCandidate.id)
+                }
+                deletionCandidate = nil
+            }
+            Button("Cancel", role: .cancel) {
+                deletionCandidate = nil
+            }
+        } message: {
+            if let deletionCandidate {
+                Text(
+                    String(
+                        format: String(localized: "Are you sure you want to delete '%@'? This action cannot be undone."),
+                        deletionCandidate.name
+                    )
+                )
             }
         }
     }

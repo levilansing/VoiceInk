@@ -43,7 +43,7 @@ struct CloudProviderManagementView: View {
 
         let preferredOrder = [
             "Groq", "Cerebras", "Gemini", "OpenAI", "OpenRouter", "Anthropic", "Mistral",
-            "Deepgram", "ElevenLabs", "Soniox", "Speechmatics", "AssemblyAI", "xAI", "Cartesia",
+            "Deepgram", "ElevenLabs", "Soniox", "Speechmatics", "AssemblyAI", "xAI", "Cartesia", "Zoom Scribe",
         ]
 
         return descriptors.sorted { first, second in
@@ -56,10 +56,16 @@ struct CloudProviderManagementView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ProviderSectionHeader(
-                title: "Cloud Providers",
-                subtitle: "Connect providers here, then choose models inside Modes."
-            )
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Cloud Providers")
+                    .font(.system(size: 15, weight: .semibold))
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("Cloud providers process audio and text under their own privacy policies.")
+                        .foregroundStyle(.secondary)
+                    Link("Learn more", destination: URL(string: "https://tryvoiceink.com/privacy")!)
+                }
+                .font(.caption)
+            }
 
             ForEach(providerDescriptors) { descriptor in
                 ProviderListRow(
@@ -93,7 +99,7 @@ struct ProviderDescriptor: Identifiable {
     }
 
     var hasTranscription: Bool {
-        !transcriptionModels.isEmpty
+        !transcriptionModels.isEmpty || cloudProvider?.modelProvider == .openRouter
     }
 
     var hasEnhancement: Bool {
@@ -130,6 +136,8 @@ struct ProviderDescriptor: Identifiable {
             return "provider-xai"
         case "cartesia":
             return "provider-cartesia"
+        case "zoom scribe":
+            return "provider-zoomscribe"
         default:
             return nil
         }
@@ -165,6 +173,8 @@ struct ProviderDescriptor: Identifiable {
             return URL(string: "https://console.x.ai/")
         case "cartesia":
             return URL(string: "https://play.cartesia.ai/keys")
+        case "zoom scribe":
+            return URL(string: "https://zoom.ai/")
         default:
             return nil
         }
@@ -173,6 +183,7 @@ struct ProviderDescriptor: Identifiable {
 
 private struct ProviderListRow: View {
     @EnvironmentObject private var aiService: AIService
+    @EnvironmentObject private var transcriptionModelManager: TranscriptionModelManager
 
     let descriptor: ProviderDescriptor
     let isSelected: Bool
@@ -200,8 +211,12 @@ private struct ProviderListRow: View {
         var parts: [String] = []
 
         let transcriptionCount = descriptor.transcriptionModels.count
-        if transcriptionCount > 0 {
-            parts.append(transcriptionModelCountText(transcriptionCount))
+        if descriptor.hasTranscription {
+            parts.append(
+                transcriptionCount == 0
+                    ? String(localized: "Transcription")
+                    : transcriptionModelCountText(transcriptionCount)
+            )
         }
 
         if let provider = descriptor.aiProvider {

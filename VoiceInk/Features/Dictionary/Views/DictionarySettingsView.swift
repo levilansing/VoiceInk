@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct DictionarySettingsView: View {
+    @EnvironmentObject private var navigation: MainWindowNavigation
     @State private var selectedSection: DictionarySection = .replacements
-    @State private var isShowingSettings = false
+    @State private var isSettingsPresented = false
+    @AppStorage(AutoLearnSettings.hasFailureKey) private var hasAutoLearnFailure = false
     private let dictionaryInfoMessage: LocalizedStringKey =
         "Word Replacements run after transcription. Vocabulary helps supported transcription models and AI enhancement recognize names, technical terms, and unique spellings."
 
@@ -52,16 +54,36 @@ struct DictionarySettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 600, minHeight: 500)
-        .sidePanel(isPresented: $isShowingSettings) {
+        .sidePanel(isPresented: $isSettingsPresented) {
             DictionarySettingsPanel {
-                isShowingSettings = false
+                isSettingsPresented = false
+            }
+        }
+        .onChange(of: navigation.dictionarySettingsRequested, initial: true) { _, requested in
+            if requested {
+                isSettingsPresented = true
+                navigation.dictionarySettingsRequested = false
             }
         }
     }
 
     private var headerSection: some View {
-        AppScreenHeader(title: "Dictionary", infoMessage: dictionaryInfoMessage) {
-            settingsButton
+        AppScreenHeader(
+            title: "Dictionary",
+            infoMessage: dictionaryInfoMessage,
+            infoURL: "https://tryvoiceink.com/docs/auto-learn-dictionary"
+        ) {
+            HStack(spacing: 8) {
+                if hasAutoLearnFailure {
+                    AppIconButton(
+                        systemName: "exclamationmark.triangle.fill",
+                        help: "Dictionary Auto Learn failed"
+                    ) {
+                        isSettingsPresented = true
+                    }
+                }
+                settingsButton
+            }
         }
     }
 
@@ -70,7 +92,7 @@ struct DictionarySettingsView: View {
             systemName: "gearshape.fill",
             help: "Dictionary Settings"
         ) {
-            isShowingSettings.toggle()
+            isSettingsPresented.toggle()
         }
     }
 
